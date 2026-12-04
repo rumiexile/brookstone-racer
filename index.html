@@ -28,7 +28,7 @@
   <button id="connectAll" style="background:#444">Tüm cihazlar</button>
   <span id="status">Bağlı değil</span>
   <span class="gears">Hız:
-    <button data-g="16">1</button><button data-g="32" class="on">2</button><button data-g="64">3</button>
+    <button data-d="0.4">1</button><button data-d="0.6">2</button><button data-d="0.8">3</button><button data-d="1" class="on">4</button>
   </span>
 </header>
 <main>
@@ -44,7 +44,7 @@
 <div id="hint">iPhone'da Safari Bluetooth desteklemez — bu sayfayı “Bluefy” tarayıcısında açın.</div>
 <script>
 // Protokol: servis FFE5, yazma karakteristiği FFE9, 4 bayt, ~90 ms'de bir.
-const SERVICE = 0xffe5, CHAR = 0xffe9, INTERVAL = 90, STOP_HOLD = 200;
+const SERVICE = 0xffe5, CHAR = 0xffe9, INTERVAL = 40, CYCLE = 5, STOP_HOLD = 200;
 
 function packet(b1, key = Math.floor(Math.random() * 255)) {
   const b0 = 0x10, B = x => x & 0xff;
@@ -55,7 +55,7 @@ function packet(b1, key = Math.floor(Math.random() * 255)) {
   return new Uint8Array([e0, e1, e2, key]);
 }
 
-let ch = null, gear = 0x20, vert = 0, horiz = 0, timer = null, stopAt = 0, busy = false;
+let ch = null, gear = 0x20, vert = 0, horiz = 0, timer = null, stopAt = 0, busy = false, duty = 1, tickNo = 0;
 const statusEl = document.getElementById('status');
 const setStatus = (t, ok) => { statusEl.textContent = t; statusEl.className = ok ? 'ok' : ''; };
 
@@ -63,7 +63,9 @@ async function write() {
   if (!ch || busy) return;
   busy = true;
   try {
-    const p = packet(gear | vert | horiz);
+    // Yazılımsal hız: her 5 paketlik döngüde motor yalnızca "duty" oranında açık
+    const motorOn = duty >= 1 || (tickNo % CYCLE) < Math.round(duty * CYCLE);
+    const p = packet(gear | (motorOn ? vert : 0) | horiz);
     if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(p);
     else await ch.writeValue(p);
   } catch (e) { console.warn(e); setStatus('Gönderme hatası: ' + errText(e)); } finally { busy = false; }
@@ -71,10 +73,12 @@ async function write() {
 
 function tick() {
   if (stopAt && Date.now() > stopAt) { clearInterval(timer); timer = null; stopAt = 0; return; }
+  tickNo++;
   write();
 }
 
 function changed() {
+  tickNo = 0;
   stopAt = (vert === 0 && horiz === 0) ? Date.now() + STOP_HOLD : 0;
   write();
   if (!timer) timer = setInterval(tick, INTERVAL);
@@ -136,7 +140,7 @@ document.getElementById('connect').onclick = () => connectCar(false);
 document.getElementById('connectAll').onclick = () => connectCar(true);
 
 document.querySelectorAll('.gears button').forEach(b => b.onclick = () => {
-  gear = +b.dataset.g;
+  duty = +b.dataset.d;
   document.querySelectorAll('.gears button').forEach(x => x.classList.toggle('on', x === b));
   if (timer) write();
 });
