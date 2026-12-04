@@ -112,7 +112,8 @@ async function connectCar(acceptAll) {
   try {
     const opts = acceptAll
       ? { acceptAllDevices: true, optionalServices: CANDIDATE_SERVICES }
-      : { filters: [{ name: 'CarCarClubBLE' }, { name: 'racing_car_ble' }, { namePrefix: 'CarCar' }, { namePrefix: 'racing' }],
+      : { filters: [{ name: 'CarCarClubBLE' }, { name: 'racing_car_ble' }, { namePrefix: 'CarCar' }, { namePrefix: 'racing' },
+                    { services: [full(0xffe5)] }, { services: [full(0xffe0)] }, { services: [full(0xfff0)] }],
           optionalServices: CANDIDATE_SERVICES };
     setStatus('1/3 Cihaz seçiliyor…');
     const dev = await navigator.bluetooth.requestDevice(opts);
