@@ -1,0 +1,19 @@
+# XcodeGen ile Xcode projesi üretmek için:  brew install xcodegen && xcodegen
+name: BrookstoneRacer
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  BrookstoneRacer:
+    type: application
+    platform: iOS
+    sources: [BrookstoneRacer]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.BrookstoneRacer
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Oyuncak arabayı kontrol etmek için Bluetooth gerekiyor."
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"

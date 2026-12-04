@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Brookstone Racer Kumanda</title>
+<style>
+  * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html, body { margin: 0; height: 100%; background: #14161e; color: #fff; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; touch-action: none; }
+  header { display: flex; gap: 12px; align-items: center; padding: 12px 16px; flex-wrap: wrap; }
+  #status { flex: 1; font-size: 14px; color: #9aa; }
+  #status.ok { color: #5d5; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; background: #2d6cdf; color: #fff; }
+  .gears button { background: #2a2e3a; padding: 10px 14px; }
+  .gears button.on { background: #f08a24; }
+  main { position: absolute; inset: 70px 0 0 0; display: flex; justify-content: space-between; align-items: center; padding: 0 6vw; }
+  .pad { display: flex; gap: 28px; }
+  .pad.v { flex-direction: column; }
+  .btn { width: 26vmin; height: 26vmin; max-width: 130px; max-height: 130px; border-radius: 50%; background: rgba(255,255,255,.12);
+         display: flex; align-items: center; justify-content: center; font-size: 48px; }
+  .btn.on { background: #f08a24; }
+  #hint { position: absolute; bottom: 10px; width: 100%; text-align: center; font-size: 12px; color: #667; }
+</style>
+</head>
+<body>
+<header>
+  <button id="connect">Arabaya Bağlan</button>
+  <span id="status">Bağlı değil</span>
+  <span class="gears">Hız:
+    <button data-g="16">1</button><button data-g="32" class="on">2</button><button data-g="64">3</button>
+  </span>
+</header>
+<main>
+  <div class="pad v">
+    <div class="btn" data-v="8">▲</div>
+    <div class="btn" data-v="4">▼</div>
+  </div>
+  <div class="pad">
+    <div class="btn" data-h="2">◀</div>
+    <div class="btn" data-h="1">▶</div>
+  </div>
+</main>
+<div id="hint">iPhone'da Safari Bluetooth desteklemez — bu sayfayı “Bluefy” tarayıcısında açın.</div>
+<script>
+// Protokol: servis FFE5, yazma karakteristiği FFE9, 4 bayt, ~90 ms'de bir.
+const SERVICE = 0xffe5, CHAR = 0xffe9, INTERVAL = 90, STOP_HOLD = 200;
+
+function packet(b1, key = Math.floor(Math.random() * 255)) {
+  const b0 = 0x10, B = x => x & 0xff;
+  const c  = B(b0 + b1 + (b0 ^ b1));
+  const e2 = B(c + 0x59 - key) ^ 0x4c;
+  const e1 = B(((e2 + (b1 ^ key)) ^ 0x59) + 0x4c);
+  const e0 = B(((e1 + (b0 ^ key)) ^ 0x59) - 0x4c);
+  return new Uint8Array([e0, e1, e2, key]);
+}
+
+let ch = null, gear = 0x20, vert = 0, horiz = 0, timer = null, stopAt = 0, busy = false;
+const statusEl = document.getElementById('status');
+const setStatus = (t, ok) => { statusEl.textContent = t; statusEl.className = ok ? 'ok' : ''; };
+
+async function write() {
+  if (!ch || busy) return;
+  busy = true;
+  try {
+    const p = packet(gear | vert | horiz);
+    if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(p);
+    else await ch.writeValue(p);
+  } catch (e) { console.warn(e); } finally { busy = false; }
+}
+
+function tick() {
+  if (stopAt && Date.now() > stopAt) { clearInterval(timer); timer = null; stopAt = 0; return; }
+  write();
+}
+
+function changed() {
+  stopAt = (vert === 0 && horiz === 0) ? Date.now() + STOP_HOLD : 0;
+  write();
+  if (!timer) timer = setInterval(tick, INTERVAL);
+}
+
+document.getElementById('connect').onclick = async () => {
+  if (!navigator.bluetooth) { setStatus('Bu tarayıcı Web Bluetooth desteklemiyor (Bluefy kullanın).'); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({
+      filters: [{ name: 'CarCarClubBLE' }, { name: 'racing_car_ble' }, { namePrefix: 'CarCar' }, { namePrefix: 'racing' }],
+      optionalServices: [SERVICE]
+    });
+    setStatus('Bağlanıyor…');
+    dev.addEventListener('gattserverdisconnected', () => { ch = null; setStatus('Bağlantı koptu'); });
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    ch = await svc.getCharacteristic(CHAR);
+    setStatus('Bağlandı: ' + (dev.name || 'araba'), true);
+  } catch (e) { setStatus('Hata: ' + e.message); }
+};
+
+document.querySelectorAll('.gears button').forEach(b => b.onclick = () => {
+  gear = +b.dataset.g;
+  document.querySelectorAll('.gears button').forEach(x => x.classList.toggle('on', x === b));
+  if (timer) write();
+});
+
+document.querySelectorAll('.btn').forEach(el => {
+  const down = e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on');
+    if (el.dataset.v) vert = +el.dataset.v; else horiz = +el.dataset.h;
+    changed();
+  };
+  const up = () => {
+    if (!el.classList.contains('on')) return;
+    el.classList.remove('on');
+    if (el.dataset.v && vert === +el.dataset.v) vert = 0;
+    if (el.dataset.h && horiz === +el.dataset.h) horiz = 0;
+    changed();
+  };
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+});
+</script>
+</body>
+</html>
