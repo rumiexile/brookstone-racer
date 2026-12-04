@@ -8,7 +8,7 @@
   * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   html, body { margin: 0; height: 100%; background: #14161e; color: #fff; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; touch-action: none; }
   header { display: flex; gap: 12px; align-items: center; padding: 12px 16px; flex-wrap: wrap; }
-  #status { flex: 1; font-size: 14px; color: #9aa; }
+  #status { flex: 1; min-width: 200px; word-break: break-all; font-size: 14px; color: #9aa; }
   #status.ok { color: #5d5; }
   button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; background: #2d6cdf; color: #fff; }
   .gears button { background: #2a2e3a; padding: 10px 14px; }
@@ -25,6 +25,7 @@
 <body>
 <header>
   <button id="connect">Arabaya Bağlan</button>
+  <button id="connectAll" style="background:#444">Tüm cihazlar</button>
   <span id="status">Bağlı değil</span>
   <span class="gears">Hız:
     <button data-g="16">1</button><button data-g="32" class="on">2</button><button data-g="64">3</button>
@@ -65,7 +66,7 @@ async function write() {
     const p = packet(gear | vert | horiz);
     if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(p);
     else await ch.writeValue(p);
-  } catch (e) { console.warn(e); } finally { busy = false; }
+  } catch (e) { console.warn(e); setStatus('Gönderme hatası: ' + errText(e)); } finally { busy = false; }
 }
 
 function tick() {
@@ -79,21 +80,59 @@ function changed() {
   if (!timer) timer = setInterval(tick, INTERVAL);
 }
 
-document.getElementById('connect').onclick = async () => {
-  if (!navigator.bluetooth) { setStatus('Bu tarayıcı Web Bluetooth desteklemiyor (Bluefy kullanın).'); return; }
+const full = x => typeof x === 'number' ? '0000' + x.toString(16).padStart(4, '0') + '-0000-1000-8000-00805f9b34fb' : x;
+const CANDIDATE_SERVICES = [0xffe5, 0xffe0, 0xffd0, 0xfff0, 0x180f, 0x180a, '0000d0ff-3c17-d293-8e48-14fe2e4da212'].map(full);
+const errText = e => (e && (e.message || e.name)) || String(e);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const short = u => u.startsWith('0000') && u.endsWith('-0000-1000-8000-00805f9b34fb') ? u.slice(4, 8) : u;
+
+async function findWriteChar(server) {
+  // 1) Bilinen yol: FFE5 / FFE9
   try {
-    const dev = await navigator.bluetooth.requestDevice({
-      filters: [{ name: 'CarCarClubBLE' }, { name: 'racing_car_ble' }, { namePrefix: 'CarCar' }, { namePrefix: 'racing' }],
-      optionalServices: [SERVICE]
-    });
-    setStatus('Bağlanıyor…');
+    const svc = await server.getPrimaryService(full(SERVICE));
+    return await svc.getCharacteristic(full(CHAR));
+  } catch (e) { console.warn('FFE5/FFE9 yok', e); }
+  // 2) Yedek: tüm servislerde yazılabilir karakteristik ara
+  const services = await server.getPrimaryServices();
+  const found = [];
+  for (const svc of services) {
+    let chars = [];
+    try { chars = await svc.getCharacteristics(); } catch (e) {}
+    found.push(short(svc.uuid) + '[' + chars.map(c => short(c.uuid)).join(',') + ']');
+    const w = chars.find(c => short(c.uuid) === 'ffe9') ||
+              chars.find(c => c.properties.writeWithoutResponse || c.properties.write);
+    if (w) { setStatus('Servisler: ' + found.join(' ')); return w; }
+  }
+  throw new Error('Yazılabilir karakteristik yok. Bulunan servisler: ' + (found.join(' ') || 'hiç'));
+}
+
+async function connectCar(acceptAll) {
+  if (!navigator.bluetooth) { setStatus('Bu tarayıcı Web Bluetooth desteklemiyor (Bluefy kullanın).'); return; }
+  let step = 'cihaz seçimi';
+  try {
+    const opts = acceptAll
+      ? { acceptAllDevices: true, optionalServices: CANDIDATE_SERVICES }
+      : { filters: [{ name: 'CarCarClubBLE' }, { name: 'racing_car_ble' }, { namePrefix: 'CarCar' }, { namePrefix: 'racing' }],
+          optionalServices: CANDIDATE_SERVICES };
+    setStatus('1/3 Cihaz seçiliyor…');
+    const dev = await navigator.bluetooth.requestDevice(opts);
     dev.addEventListener('gattserverdisconnected', () => { ch = null; setStatus('Bağlantı koptu'); });
+    step = 'bağlantı (' + (dev.name || '?') + ')';
+    setStatus('2/3 Bağlanıyor: ' + (dev.name || '?'));
     const server = await dev.gatt.connect();
-    const svc = await server.getPrimaryService(SERVICE);
-    ch = await svc.getCharacteristic(CHAR);
-    setStatus('Bağlandı: ' + (dev.name || 'araba'), true);
-  } catch (e) { setStatus('Hata: ' + e.message); }
-};
+    await sleep(500);
+    step = 'servis arama';
+    setStatus('3/3 Servisler aranıyor…');
+    ch = await findWriteChar(server);
+    setStatus('Bağlandı: ' + (dev.name || 'araba') + ' → ' + short(ch.uuid), true);
+  } catch (e) {
+    console.error(e);
+    setStatus('Hata (' + step + '): ' + errText(e));
+  }
+}
+
+document.getElementById('connect').onclick = () => connectCar(false);
+document.getElementById('connectAll').onclick = () => connectCar(true);
 
 document.querySelectorAll('.gears button').forEach(b => b.onclick = () => {
   gear = +b.dataset.g;
